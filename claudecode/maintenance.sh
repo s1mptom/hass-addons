@@ -11,9 +11,9 @@
 # `cc-check-updates` / `cc-update-all`.
 #
 # The split that matters: some components are installed by package managers that
-# work at runtime (npm, pip, Open VSX) and can be upgraded here without touching
+# work at runtime (npm, pip) and can be upgraded here without touching
 # the image. Others are baked into the image by the Dockerfile as pinned
-# tarballs/static binaries — Node, code-server and the Docker CLI. Upgrading
+# tarballs/static binaries — Node and the Docker CLI. Upgrading
 # those in place would be silently undone by the next add-on Update or Rebuild,
 # so they are only *reported*, with a note to run a Rebuild.
 #
@@ -26,8 +26,6 @@ set -o pipefail
 ACTION="${1:-check}"
 PERSIST_DIR=/homeassistant/.claudecode
 MS_VENV="$PERSIST_DIR/memsearch-venv"
-CS_DATA=/data/vscode
-CS_EXT=/data/vscode/extensions
 
 NET_TIMEOUT=20
 fetch() { curl -sf --max-time "$NET_TIMEOUT" "$@" 2>/dev/null; }
@@ -77,14 +75,8 @@ have_gh()        { gh --version 2>/dev/null | head -1 | awk '{print $3}'; }
 HA_VER_FILE=/usr/local/share/ha-cli.version
 have_ha()        { cat "$HA_VER_FILE" 2>/dev/null; }
 have_node()      { node --version 2>/dev/null | tr -d 'v'; }
-have_codeserver() { code-server --version 2>/dev/null | head -1 | awk '{print $1}'; }
 have_docker()    { docker --version 2>/dev/null | awk '{print $3}' | tr -d ','; }
-have_ext() {
-  [ -d "$CS_EXT" ] || return 0
-  code-server --user-data-dir "$CS_DATA" --extensions-dir "$CS_EXT" \
-    --list-extensions --show-versions 2>/dev/null \
-    | grep -i '^anthropic\.claude-code@' | head -1 | cut -d@ -f2
-}
+have_bb()        { sed 's/^v//' /usr/local/share/bb.release 2>/dev/null; }
 
 # ---------------------------------------------------------------------------
 # Latest versions
@@ -94,7 +86,6 @@ latest_pypi() { fetch "https://pypi.org/pypi/$1/json" | jq -r '.info.version // 
 latest_gh_release() { fetch "https://api.github.com/repos/$1/releases/latest" | jq -r '.tag_name // empty' | sed 's/^v//'; }
 # Newest Node LTS line, matching what the Dockerfile pins by hand.
 latest_node() { fetch https://nodejs.org/dist/index.json | jq -r '[.[] | select(.lts != false)][0].version // empty' | sed 's/^v//'; }
-latest_ext()  { fetch https://open-vsx.org/api/Anthropic/claude-code/latest | jq -r '.version // empty'; }
 # Docker publishes static builds as a plain directory index, with no API. Take the
 # highest stable version listed for this architecture.
 arch_docker() { case "$(uname -m)" in x86_64) echo x86_64 ;; aarch64) echo aarch64 ;; *) echo x86_64 ;; esac; }
@@ -188,13 +179,6 @@ do_update() {
   step "Home Assistant CLI (ha)"
   update_ha_cli
 
-  if [ -d "$CS_EXT" ]; then
-    step "Claude Code VS Code extension (Open VSX)"
-    code-server --user-data-dir "$CS_DATA" --extensions-dir "$CS_EXT" \
-      --install-extension Anthropic.claude-code --force 2>&1 || warn_fail "extension update"
-  else
-    echo '[INFO] VS Code extension not installed (ui_mode is not vscode) — skipped'
-  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -217,12 +201,15 @@ report 'hass-mcp'           "$(have_hassmcp)"    "$(latest_pypi hass-mcp)"
 report 'Playwright MCP'     "$(have_pwmcp)"      "$(latest_npm @playwright/mcp)"
 report 'GitHub CLI (gh)'    "$(have_gh)"         "$(latest_gh_release cli/cli)"
 report 'Home Assistant CLI' "$(have_ha)"         "$(latest_gh_release home-assistant/cli)"
-report 'VS Code extension'  "$(have_ext)"        "$(latest_ext)"
 
 echo '[INFO] Image components (only an add-on Rebuild can move these):'
 report 'Node.js'            "$(have_node)"       "$(latest_node)"        rebuild
-report 'code-server'        "$(have_codeserver)" "$(latest_gh_release coder/code-server)" rebuild
 report 'Docker CLI'         "$(have_docker)"     "$(latest_docker)"      rebuild
+# Not upgraded in place: a running bb server only picks up a new version on
+# restart, and a restart recreates the container from the image, rolling /opt
+# back. The image layer installs the latest s1mptom/bb release and is busted by
+# a version bump.
+report 'bb (fork)'          "$(have_bb)"         "$(latest_gh_release s1mptom/bb)" rebuild
 
 if [ "$OUTDATED" -gt 0 ]; then
   echo "[INFO] $OUTDATED runtime component(s) out of date — set maintenance: update_all (or run cc-update-all)"

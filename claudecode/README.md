@@ -19,7 +19,7 @@ claude "Why isn't my motion sensor automation working?"
 
 ## Features
 
-- **Two UI modes**: the classic browser terminal, or **full VS Code in the browser** with the native Claude Code extension — see [User Interface Modes](#user-interface-modes)
+- **Two UI modes**: the classic browser terminal, or the **[bb](https://github.com/get-bb/bb) agent IDE** right in the add-on panel — see [User Interface Modes](#user-interface-modes)
 - **Config Access**: Read and write Home Assistant configuration files
 - **hass-mcp Integration**: Direct control of HA entities and services
 - **MemSearch** (optional): persistent semantic memory across sessions, fully local (ONNX embedder + Milvus Lite)
@@ -43,22 +43,32 @@ needs an add-on restart, not a rebuild.
 | `ui_mode` | What you get |
 |-----------|--------------|
 | `terminal` (default) | The ttyd web terminal. You run `claude` yourself. Lightest option. |
-| `vscode` | Full VS Code in the browser ([code-server](https://github.com/coder/code-server)) with the [Claude Code extension](https://open-vsx.org/extension/Anthropic/claude-code) — chat panel, inline diffs, plan mode. |
+| `bb` | The [bb](https://github.com/get-bb/bb) agent IDE: threads, diffs, terminals and several Claude Code agents side by side, running on this add-on. |
 
-In `vscode` mode the add-on installs the extension from Open VSX on first start (this
-takes a minute and is logged), opens `/homeassistant` as the workspace so the extension
-lists the same sessions as the CLI, and disables Workspace Trust — the extension declares
-that it does not support untrusted workspaces, so without this it would stay silently
-disabled. code-server's own state lives in `/data/vscode`, deliberately outside the
-workspace.
+In `bb` mode the add-on tab is bb itself: the add-on runs a bb server on the ingress
+port and Home Assistant shows it in the sidebar panel, behind your HA login. HA's
+address bar follows bb (`…/<panel>/projects/<id>/threads/<id>`), so a reload brings you
+back to the same thread and a copied thread link opens inside HA.
 
-Notes for `vscode` mode:
+Upstream bb only works at the root of a domain, while ingress serves add-ons under
+`/api/hassio_ingress/<token>/`. The add-on therefore installs a build of
+[s1mptom/bb](https://github.com/s1mptom/bb), a fork that adds ingress support; its CI
+rebases the patches onto every new upstream stable release. The bb server has no login of
+its own, so its port is deliberately not published — use the HA panel (or HA's remote
+access) to reach it.
 
-- `terminal_font_size`, `terminal_theme` and `session_persistence` apply to `terminal` mode only.
-- The integrated terminal in VS Code still has `claude`, `ha`, `gh` and everything else on `PATH`.
-- Default `settings.json` is seeded once with excludes for `.storage`, `*.db`, `*.log` and
-  `.claudecode`, so VS Code does not index the HA database and the MemSearch model cache.
-  Your own edits to it are preserved.
+Notes for `bb` mode:
+
+- bb drives the same `claude` CLI, so log in to Claude Code once (in `terminal` mode, or
+  in a bb terminal with `claude`). Its auth, MCP servers and MemSearch are shared.
+- On first start a bb project named **Home Assistant** is created on `/homeassistant`.
+- bb's data (database, settings, thread storage) lives in `/data/bb`, the add-on's private
+  volume, and is included in add-on backups.
+- bb is baked into the image (the latest s1mptom/bb release at build time) and updates
+  with a rebuild; its own in-app updater is off. `maintenance: check_updates` reports when
+  a newer release exists.
+- `terminal_font_size`, `terminal_theme`, `terminal_renderer` and `session_persistence`
+  apply to `terminal` mode only.
 
 ## Setup
 
@@ -129,7 +139,7 @@ claude --continue
 ## Terminal Renderer
 
 `terminal_renderer` picks how Claude Code's TUI is drawn in the web terminal
-(`ui_mode: terminal` only — VS Code mode has its own terminal). Changing it needs
+(`ui_mode: terminal` only). Changing it needs
 a restart, not a rebuild.
 
 | Mode | Scrolling | Selecting text | Notes |
@@ -174,10 +184,9 @@ its report to the add-on log, and then resets itself back to `none`.
 | `update_all` | Upgrades everything upgradable from the running container, then reports |
 
 `update_all` covers Claude Code, MemSearch and its Claude Code plugin, hass-mcp
-and the Python helpers, both Playwright MCP servers, the `gh` and `ha` CLIs, and
-the Claude Code VS Code extension.
+and the Python helpers, both Playwright MCP servers, and the `gh` and `ha` CLIs.
 
-It deliberately does **not** touch Node, code-server or the Docker CLI. Those are
+It deliberately does **not** touch Node, the Docker CLI or bb. Those are
 pinned tarballs and static binaries baked in by the Dockerfile, so upgrading them
 in place would be silently reverted by the next add-on Update or Rebuild. They
 are reported instead, tagged `needs add-on Rebuild` — bump the pins in the
@@ -214,7 +223,7 @@ Two things make it worth wiring into the add-on rather than running by hand:
 
 - **No inbound access needed.** The session only makes outbound HTTPS calls and never opens
   a port, so it works behind CGNAT / a dynamic IP with no port forwarding, VPN or HTTPS
-  reverse proxy — unlike the `vscode` UI mode, which needs a secure context.
+  reverse proxy.
 - **It cannot be restarted remotely.** Claude Code drops Remote Control after roughly ten
   minutes without network, and since the process registers itself outbound, there is nothing
   to reconnect to once it exits. Away from home, one blip used to end it until you got back.
@@ -268,7 +277,7 @@ The same applies to anything else installed by hand inside the add-on, including
 
 | Option | Description | Default |
 |--------|-------------|---------|
-| `ui_mode` | `terminal` (ttyd) or `vscode` (code-server + Claude Code extension) | terminal |
+| `ui_mode` | `terminal` (ttyd) or `bb` (bb agent IDE in the panel) | terminal |
 | `remote_control` | `disabled` / `interactive` / `server` — always-on session drivable from the Claude mobile app | disabled |
 | `enable_mcp` | Enable HA integration (hass-mcp) | true |
 | `enable_playwright_mcp` | Enable Playwright MCP — needs the Playwright Browser add-on | false |
@@ -437,60 +446,11 @@ It is supposed to reset itself to `none` through the Supervisor API once it has
 run. If the log says `Could not reset maintenance`, the reset call failed — set
 the option back to `none` by hand in the add-on configuration.
 
-### VS Code mode: the Claude Code panel is blank
+### bb mode: the tab stays blank or shows a 502
 
-If code-server shows **"code-server is being accessed in an insecure context"**, you are
-reaching Home Assistant over plain HTTP (e.g. `http://192.168.1.x:8123`). Browsers only
-grant a [secure context](https://developer.mozilla.org/en-US/docs/Web/Security/Secure_Contexts)
-to HTTPS origins and `localhost`, and VS Code **webviews are disabled without one** — the
-extension loads and activates, but its UI renders blank.
-
-This is not specific to this add-on: the official Studio Code Server add-on hits the same
-warning over HTTP, and VS Code upstream
-([microsoft/vscode#311660](https://github.com/microsoft/vscode/issues/311660)) closed the
-request to support webviews without a secure context as **out of scope** — webviews need
-`crypto.subtle` and Service Workers, both of which browsers gate behind a secure context.
-So it cannot be fixed from the server side.
-
-It can be worked around from the client side. Options, cheapest first — the first two need
-no certificates at all:
-
-1. **Browser allowlist** (documented in the [code-server FAQ](https://coder.com/docs/code-server/FAQ)) —
-   in Chrome/Edge open `chrome://flags/#unsafely-treat-insecure-origin-as-secure`, add the
-   exact origin you browse with, enable, and relaunch. Per browser, affects only that origin.
-   An origin is scheme + host + port, so `http://homeassistant.local:8123` and
-   `http://192.168.1.10:8123` are different entries — add both (comma-separated) if you use
-   both. Note that a `.local` mDNS name is **not** a secure context on its own: the
-   [W3C list](https://www.w3.org/TR/secure-contexts/) of potentially trustworthy origins
-   covers HTTPS/WSS, `file:`, loopback and `localhost`/`*.localhost` only.
-2. **Reach HA over `localhost`** — `localhost` and `127.0.0.1` are always secure contexts,
-   so an SSH tunnel works: `ssh -L 8123:<ha-ip>:8123 user@<lan-host>`, then open
-   `http://localhost:8123`.
-3. **A real, publicly-trusted certificate** — Let's Encrypt via a TLS reverse proxy
-   (Caddy, Nginx Proxy Manager, the NGINX SSL proxy add-on), Home Assistant Cloud
-   (Nabu Casa), Tailscale's `*.ts.net` HTTPS, or a Cloudflare Tunnel. Nothing to install on
-   client devices.
-4. **A self-signed certificate is not enough on its own** — webviews still fail unless the
-   CA is trusted on every client device (e.g. via `mkcert`).
-
-`terminal` mode is unaffected — it works fine over plain HTTP.
-
-### VS Code mode: no Claude Code panel
-
-1. Check the add-on log for `Installing Claude Code VS Code extension from Open VSX` —
-   the first start downloads it and needs network access
-2. If the install failed, open the Extensions panel in VS Code and install **Claude Code**
-   (publisher Anthropic) manually
-3. Verify the CLI is present: open the VS Code terminal and run `claude --version`.
-   The extension drives that binary — without it the panel cannot work
-4. As a fallback, `claude` in the VS Code terminal always works, exactly as in `terminal` mode
-
-### VS Code mode: slow, or high CPU/memory
-
-The workspace is your HA config directory, which contains a large `home-assistant_v2.db`
-and `.storage`. The add-on seeds `settings.json` with excludes for these on first start —
-if you have overwritten it, re-add `files.watcherExclude` / `search.exclude` entries for
-`**/.storage/**`, `**/*.db`, `**/*.log` and `**/.claudecode/**`.
+The bb server takes ~20 seconds to come up after a start; reload the panel. If it
+persists, look in the add-on log and in `/data/bb/logs/` (`server-stdio.log`,
+`host-daemon-stdio.log`) for the reason.
 
 ### Session not persisting
 

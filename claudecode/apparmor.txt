@@ -118,8 +118,9 @@ profile claudecode flags=(attach_disconnected,mediate_deleted) {
   /opt/ r,
   /opt/** ixmrwkl,
 
-  # code-server (ui_mode: vscode) keeps user-data + extensions in /data/vscode
-  # (covered rwk by /data/** above). Extensions may ship native .node addons and
-  # helper binaries, so that tree additionally needs exec/mmap.
-  /data/vscode/** ixmr,
+  # bb (ui_mode: bb) keeps its server data in /data/bb (rwkl from /data/** above).
+  # It also writes the `bb` CLI shim that agent threads call into /data/bb/bin,
+  # and plugins/thread storage may carry helpers, so the tree needs exec/mmap.
+  # The bb package itself is under /opt (see the rule above).
+  /data/bb/** ixmr,
 }

@@ -56,7 +56,7 @@ ARG BUILD_ARCH
 # finished in 14 seconds and shipped the same Claude Code 2.1.245 that was baked
 # on 2026-08-25, which is why every start had to reinstall 2.1.260 over it.
 # Bumping the add-on version now busts exactly those layers.
-# Version-pinned layers (Node, code-server, Docker CLI) deliberately do NOT
+# Version-pinned layers (Node, Docker CLI) deliberately do NOT
 # reference it — bumping their pin is what rebuilds them.
 ARG BUILD_VERSION
 RUN case "${BUILD_ARCH}" in \
@@ -107,23 +107,33 @@ RUN echo "add-on ${BUILD_VERSION}" >/dev/null && \
     npm install -g @anthropic-ai/claude-code && \
     claude --version
 
-# code-server (VS Code in the browser) — powers the optional `ui_mode: vscode`.
-# Lets the native Claude Code VS Code extension (installed at runtime from
-# Open VSX) run in-browser via HA ingress, as an alternative to the ttyd
-# terminal (`ui_mode: terminal`).
-# Installed from a pinned release tarball (same approach as the official HA
-# Studio Code Server add-on) rather than `curl code-server.dev/install.sh | sh`:
-# reproducible builds, no dpkg/distro detection, and a build that fails loudly
-# here instead of at runtime. Ships its own bundled Node.
-ARG CODE_SERVER_VERSION="4.135.0"
-RUN CS_ARCH=$(case "${BUILD_ARCH}" in amd64) echo amd64 ;; aarch64) echo arm64 ;; *) echo amd64 ;; esac) && \
-    curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --connect-timeout 20 -o /tmp/code-server.tar.gz \
-      "https://github.com/coder/code-server/releases/download/v${CODE_SERVER_VERSION}/code-server-${CODE_SERVER_VERSION}-linux-${CS_ARCH}.tar.gz" && \
-    mkdir -p /usr/local/lib/code-server && \
-    tar zxf /tmp/code-server.tar.gz --strip 1 -C /usr/local/lib/code-server && \
-    ln -s /usr/local/lib/code-server/bin/code-server /usr/local/bin/code-server && \
-    rm -f /tmp/code-server.tar.gz && \
-    code-server --version
+# bb (agent IDE) — powers `ui_mode: bb`. Not the npm `bb-app`: a build of
+# s1mptom/bb, a fork that adds HA ingress support (the app under
+# /api/hassio_ingress/<token>/ and following HA's panel URL); its daily CI
+# rebases the patches onto the newest upstream stable tag and publishes the
+# packed bb-app .tgz as a GitHub release. Installed under /opt for the same
+# reason as the Playwright MCP below: AppArmor grants mmap there, and bb's
+# native modules (better-sqlite3, node-pty, @parcel/watcher) are prebuilt .node
+# files that must be mmapped — under /usr/local the server dies on startup with
+# "failed to map segment from shared object". npm 11 skips their install
+# scripts, which is fine: the packages ship linux-x64/arm64 glibc prebuilds and
+# load those directly (verified on the HA box, 2026-12-01).
+RUN echo "add-on ${BUILD_VERSION}" >/dev/null \
+    && BB_RELEASE=$(curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --connect-timeout 20 https://api.github.com/repos/s1mptom/bb/releases/latest) \
+    && BB_TGZ=$(printf '%s' "$BB_RELEASE" | jq -r '[.assets[] | select(.name | endswith(".tgz"))][0].browser_download_url') \
+    && case "$BB_TGZ" in https://*) : ;; *) echo "no bb release asset" >&2; exit 1 ;; esac \
+    && mkdir -p /opt/bb && cd /opt/bb \
+    && npm init -y >/dev/null 2>&1 \
+    && npm install --no-fund --no-audit "$BB_TGZ" \
+    && printf '%s' "$BB_RELEASE" | jq -r '.tag_name' > /usr/local/share/bb.release \
+    && ln -s /opt/bb/node_modules/.bin/bb-app /usr/local/bin/bb-app \
+    && ln -s /opt/bb/node_modules/.bin/bb /usr/local/bin/bb
+# Server data (database, settings, thread storage) in the add-on's private,
+# backed-up volume. SQLite puts its temp files in /var/tmp by default, which
+# AppArmor denies — the first migration then fails with "unable to open
+# database file".
+ENV BB_DATA_DIR=/data/bb \
+    SQLITE_TMPDIR=/tmp
 
 # hass-mcp (Home Assistant MCP) + Modbus/serial helpers into system Python
 # `websockets` is for verify-osc52.py, which speaks ttyd's protocol directly to

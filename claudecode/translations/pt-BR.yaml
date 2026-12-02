@@ -3,11 +3,12 @@ configuration:
     name: Interface de Usuário
     description: >-
       Como a interface web do add-on é servida. 'terminal' é o clássico
-      terminal web ttyd (você executa `claude` manualmente). 'vscode' serve o
-      VS Code completo no navegador (code-server) com a extensão nativa do
-      Claude Code instalada a partir do Open VSX. Ambos os modos compartilham a
-      mesma autenticação, servidores MCP e histórico de conversas. Reinicie o
-      add-on após alterar.
+      terminal web ttyd (você executa `claude` manualmente). 'bb' executa o IDE
+      de agentes bb diretamente nesta aba (uma versão com suporte ao ingress do
+      HA); a barra de endereço acompanha o bb, então recarregar ou abrir um
+      link copiado volta à mesma conversa. Ambos os modos compartilham a mesma
+      autenticação, servidores MCP e histórico de conversas. Reinicie o add-on
+      após alterar.
   remote_control:
     name: Controle Remoto (pelo app móvel do Claude)
     description: >-
@@ -58,7 +59,7 @@ configuration:
       aplicações de tela cheia. 'upstream' reproduz o add-on original do Robson
       Felix: a roda percorre o histórico do tmux e a seleção passa pelo copy-mode
       dele. Esta opção prevalece sobre qualquer /tui manual e não se aplica ao
-      ui_mode 'vscode'.
+      ui_mode 'bb'.
   working_directory:
     name: Diretório de Trabalho
     description: >-
@@ -98,11 +99,10 @@ configuration:
       reiniciar o add-on: a ação roda na inicialização, o relatório fica no log
       do add-on e esta opção volta sozinha para 'none'. 'check_updates' apenas
       informa o que está desatualizado (inclusive o que exige um Rebuild
-      completo, como Node, code-server e o CLI do Docker). 'update_all' também
+      completo, como Node, o CLI do Docker e o bb). 'update_all' também
       atualiza tudo o que dá para atualizar a partir do contêiner em execução:
       Claude Code, MemSearch e seu plugin, hass-mcp e os auxiliares Python, os
-      servidores MCP do Playwright, os CLIs gh e ha, e a extensão do Claude Code
-      para VS Code.
+      servidores MCP do Playwright e os CLIs gh e ha.
 
 network:
-  7681/tcp: Interface web (terminal ttyd ou code-server, conforme ui_mode)
+  7681/tcp: Interface web (terminal ttyd ou bb, conforme ui_mode)

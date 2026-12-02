@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.7.0] - 2026-12-02
+
+### Added
+- **`ui_mode: bb`** — the [bb](https://github.com/get-bb/bb) agent IDE opens right in the add-on's sidebar panel, driving the same `claude` CLI (auth, MCP servers and MemSearch are shared with `terminal` mode). Upstream bb only works at the root of a domain, so the add-on installs a build of [s1mptom/bb](https://github.com/s1mptom/bb), a fork whose patches make bb honour the Supervisor's `X-Ingress-Path` (app served under `/api/hassio_ingress/<token>/`, every asset, API and WebSocket URL under that prefix) and speak HA's app-panel protocol: HA's address bar follows bb, a reload returns to the same thread, and copied thread links open inside HA. The fork's CI rebases the patches onto each new upstream stable release and publishes the packed `bb-app`. Access is gated by your HA login; the bb port is not published outside the hassio network. On first start a bb project **Home Assistant** is created on `/homeassistant`. Data lives in `/data/bb`.
+- Verified on the HA box (amd64) before building: bb 0.50.1 installs with its prebuilt glibc native modules, the server and host daemon come up, and a Claude Code thread in `/homeassistant` answered with the add-on's own `claude`.
+
+### Removed
+- **`ui_mode: vscode`** (code-server + the Claude Code extension) and code-server itself, which was only used for this mode. `vscode` stays a valid value for this release so the add-on still starts with it; it falls back to `terminal` with a warning in the log. Pick `terminal` or `bb` on the configuration page.
+
+### Notes
+- bb lives under `/opt/bb`, not `/usr/local`: AppArmor grants mmap only under `/opt`, and its `.node` modules fail with `failed to map segment from shared object` elsewhere. `SQLITE_TMPDIR=/tmp` is set because SQLite's default `/var/tmp` is denied by AppArmor, which made the first migration fail with `unable to open database file`. `/data/bb/**` gets exec/mmap for the CLI shim bb writes for agent threads.
+- bb's in-app updater is off; bb comes with the image (the latest s1mptom/bb release at build time). `maintenance: check_updates` reports a newer release as an image component.
+
 ## [1.6.5] - 2026-09-04
 
 ### Fixed
