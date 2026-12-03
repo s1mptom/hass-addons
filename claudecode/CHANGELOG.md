@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.8.0] - 2026-12-03
+
+### Added
+- **Updates page in bb** (`ui_mode: bb`): a sidebar page lists every component — Claude Code, bb, MemSearch, hass-mcp, the Playwright MCP servers, `gh`, `ha`, plus Node.js and the Docker CLI from the image — with installed and latest versions, and updates one or all of them with a click while the log streams below. It ships as a bb plugin in the image (`/opt/bb-plugin-updates`), installed on first start. Updates are refused while bb threads run.
+- **bb updates without an add-on release.** The page installs the newest s1mptom/bb release into `/data/bb-app` and restarts bb; the add-on starts whichever of that and the image's bb is newer. An updated bb that exits within a minute three times in a row is marked bad and the image's bb is used instead. When upstream bb is ahead of the fork, the bb row says the fork build is not ready yet.
+- Component updates survive restarts: the Supervisor recreates the container from the image on every start, so updated components are re-applied in the background after the UI is up.
+
+### Changed
+- bb is now 0.51.0 (`v0.51.0-ha.1`). bb 0.51 forbids framing its app; the fork lets the same-origin HA panel frame it under ingress.
+- `maintenance.sh` gains `check --json`, `update <component>`, `reapply` and `bb-home`.
+
+### Removed
+- **`maintenance` option** (the one-shot `check_updates` / `update_all` "button" on the configuration page) — replaced by the Updates page; in the terminal, `cc-check-updates` / `cc-update-all` still work.
+
 ## [1.7.0] - 2026-12-02
 
 ### Added

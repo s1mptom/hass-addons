@@ -64,9 +64,10 @@ Notes for `bb` mode:
 - On first start a bb project named **Home Assistant** is created on `/homeassistant`.
 - bb's data (database, settings, thread storage) lives in `/data/bb`, the add-on's private
   volume, and is included in add-on backups.
-- bb is baked into the image (the latest s1mptom/bb release at build time) and updates
-  with a rebuild; its own in-app updater is off. `maintenance: check_updates` reports when
-  a newer release exists.
+- bb ships in the image (the latest s1mptom/bb release at build time) and updates from
+  the **Updates** page in bb's sidebar (see
+  [Keeping components up to date](#keeping-components-up-to-date)). bb's own in-app
+  updater is off: it would install upstream bb, which cannot run inside the HA panel.
 - `terminal_font_size`, `terminal_theme`, `terminal_renderer` and `session_persistence`
   apply to `terminal` mode only.
 
@@ -172,28 +173,27 @@ overrides the preset, and it survives restarts, updates and rebuilds.
 
 ## Keeping components up to date
 
-The add-on config page has no buttons — the options schema only knows
-bool/list/str/int — so the `maintenance` option acts as one. Pick an action,
-save, let Home Assistant restart the add-on, and it runs once at startup, writes
-its report to the add-on log, and then resets itself back to `none`.
+In `ui_mode: bb`, open **Updates** in bb's sidebar. It lists every component with
+the installed and the latest version, and updates one or all of them with a click,
+the log streaming below the table. No add-on update and no restart are needed.
 
-| Action | What it does |
-|--------|--------------|
-| `none` (default) | Nothing |
-| `check_updates` | Reports installed vs. latest for every component, and flags the ones only a Rebuild can move |
-| `update_all` | Upgrades everything upgradable from the running container, then reports |
+| Component | Updated from the page |
+|-----------|-----------------------|
+| Claude Code, MemSearch (venv + Claude plugin), hass-mcp and the Python helpers, both Playwright MCP servers, `gh`, `ha` | Yes |
+| bb (the s1mptom/bb fork) | Yes — installed into `/data/bb-app`, then bb restarts and the page reconnects |
+| Node.js, Docker CLI | No — part of the add-on image, they move with add-on versions |
 
-`update_all` covers Claude Code, MemSearch and its Claude Code plugin, hass-mcp
-and the Python helpers, both Playwright MCP servers, and the `gh` and `ha` CLIs.
+- Updates are refused while bb threads run: they swap binaries under running
+  agents, and the bb update restarts bb.
+- The add-on container is recreated from the image on every start, so updated
+  components are re-applied in the background after each start (the list is in
+  `/data/updates/applied`). bb itself stays in `/data/bb-app`; the add-on starts
+  whichever of that and the image's copy is newer. If an updated bb keeps
+  crashing, it is marked bad and the image's copy is used.
+- When upstream bb is ahead of the fork, the bb row says so: the fork's daily
+  build has not caught up yet.
 
-It deliberately does **not** touch Node, the Docker CLI or bb. Those are
-pinned tarballs and static binaries baked in by the Dockerfile, so upgrading them
-in place would be silently reverted by the next add-on Update or Rebuild. They
-are reported instead, tagged `needs add-on Rebuild` — bump the pins in the
-Dockerfile and rebuild.
-
-The same script is in the shell if you would rather not round-trip through the
-config page:
+The same script is in the shell, and in `ui_mode: terminal` it is the way to update:
 
 ```bash
 cc-check-updates   # report only
@@ -253,7 +253,7 @@ conversation to your phone.
 
 ### Upgrading MemSearch
 
-Easiest: set `maintenance: update_all` (see
+Easiest: the **Updates** page in bb, or `cc-update-all` in the terminal (see
 [Keeping components up to date](#keeping-components-up-to-date)) — it upgrades
 the venv and refreshes the Claude Code plugin for you.
 
@@ -290,7 +290,6 @@ The same applies to anything else installed by hand inside the add-on, including
 | `auto_update_claude` | Install latest Claude Code at startup, re-check every 12h | true |
 | `memsearch_enabled` | Persistent semantic memory (local ONNX + Milvus Lite) | false |
 | `memsearch_model` | MemSearch embedding model (~558 MB download on first use) | bge-m3 |
-| `maintenance` | One-shot action: `check_updates` / `update_all`; resets itself to `none` | none |
 
 ## File Locations
 
@@ -439,12 +438,6 @@ Expect `alt-screen ?1049h`, `mouse ?1000h`, `mouse SGR ?1006h` and
 `OSC 52 clipboard` to all read `True` in `fullscreen`. Kill the tmux server
 between runs and use a fresh port each time — a surviving ttyd or a second tmux
 client will hand you a confident but wrong answer.
-
-### The maintenance action runs on every restart
-
-It is supposed to reset itself to `none` through the Supervisor API once it has
-run. If the log says `Could not reset maintenance`, the reset call failed — set
-the option back to `none` by hand in the add-on configuration.
 
 ### bb mode: the tab stays blank or shows a 502
 

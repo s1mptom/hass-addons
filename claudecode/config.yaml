@@ -1,6 +1,6 @@
 name: Claude Code (Fork)
 description: Run Claude Code inside Home Assistant — as a web terminal or the bb agent IDE in the sidebar — to create automations, debug issues, and manage your configuration
-version: "1.7.0"
+version: "1.8.0"
 slug: claudecode
 url: https://github.com/s1mptom/hass-addons
 arch:
@@ -42,7 +42,6 @@ options:
   auto_update_claude: true
   memsearch_enabled: false
   memsearch_model: bge-m3
-  maintenance: none
 schema:
   ui_mode: list(terminal|bb|vscode)
   remote_control: list(disabled|interactive|server)
@@ -57,6 +56,5 @@ schema:
   auto_update_claude: bool
   memsearch_enabled: bool
   memsearch_model: str?
-  maintenance: list(none|check_updates|update_all)
 environment:
   TERM: xterm-256color

@@ -87,17 +87,6 @@ configuration:
       Embedding model used by MemSearch. Default 'bge-m3' (multilingual,
       ~558 MB). Only change this if you know the model is supported by the
       local ONNX provider.
-  maintenance:
-    name: Maintenance action (runs once, then resets)
-    description: >-
-      Acts as a button. Pick an action, save, and let Home Assistant restart the
-      add-on: the action runs at startup, the report is written to the add-on
-      log, and this option resets itself to 'none'. 'check_updates' only reports
-      what is out of date (including the parts that need a full Rebuild, such as
-      Node, the Docker CLI and bb). 'update_all' additionally upgrades
-      everything that can be updated from the running container: Claude Code,
-      MemSearch and its Claude plugin, hass-mcp and the Python helpers, the
-      Playwright MCP servers, and the gh and ha CLIs.
 
 network:
   7681/tcp: Web UI (ttyd terminal or bb, per ui_mode)

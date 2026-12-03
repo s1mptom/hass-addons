@@ -123,4 +123,7 @@ profile claudecode flags=(attach_disconnected,mediate_deleted) {
   # and plugins/thread storage may carry helpers, so the tree needs exec/mmap.
   # The bb package itself is under /opt (see the rule above).
   /data/bb/** ixmr,
+  # bb installed at runtime by the Updates page (maintenance.sh update bb):
+  # same native modules as /opt/bb, so the same exec/mmap needs.
+  /data/bb-app/** ixmr,
 }

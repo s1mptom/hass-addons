@@ -317,73 +317,18 @@ else
 fi
 
 # --------------------------------------------------------------------------
-# Maintenance action — the add-on config page has no buttons (the options schema
-# only knows bool/list/str/int), so `maintenance` is a one-shot option instead:
-# pick an action, save, let Home Assistant restart the add-on, and this block
-# runs it and then resets the option back to "none" through the Supervisor API.
-# The effect is a button, and the report lands in the add-on log.
-#
-# Placed after the MCP/MemSearch setup so it can upgrade what those blocks
-# installed — but it does NOT run on the startup path. Two hard rules, both
-# learned from a restart loop on 2026-09-04:
-#
-#   1. Nothing may sit between container start and `exec ttyd` for longer than
-#      ~70 s. The image carries `HEALTHCHECK --interval=30s --start-period=10s
-#      --retries=3` against the UI port, so a slower startup makes Docker report
-#      the container unhealthy and the Supervisor watchdog restarts the add-on.
-#      `update_all` needs ~7 minutes (the two Playwright MCP npm installs alone
-#      take 6), so it can never run ahead of the terminal. It is backgrounded and
-#      waits for the UI to answer first.
-#   2. The option is cleared BEFORE the action, not after. With the reset at the
-#      end, every watchdog restart killed the run before it got there, the next
-#      start read `update_all` again, and the add-on chewed through 10 restarts
-#      until the Supervisor's watchdog throttle (10 per 30 min) gave up. A
-#      one-shot option has to be consumed the moment it is read.
-#
-# NOTE on the reset: POST /addons/self/options REPLACES the whole options object
-# rather than patching one key — sending just {"maintenance":"none"} fails with
-# "Missing option ...". Read the current options back first and edit that.
+# Component updates made from bb's Updates page (or cc-update-all) live in the
+# container, which the Supervisor recreates from the image on every start — so
+# re-apply them, in the background and after the UI is up: the image's
+# HEALTHCHECK restarts an add-on whose UI port stays silent for ~70 s.
 # --------------------------------------------------------------------------
-MAINTENANCE=$(jq -r '.maintenance // "none"' /data/options.json)
-
-maintenance_reset() {
-  local opts payload
-  opts=$(curl -sf -H "Authorization: Bearer $SUPERVISOR_TOKEN" \
-           http://supervisor/addons/self/info | jq -c '.data.options')
-  if [ -z "$opts" ] || [ "$opts" = "null" ]; then
-    echo '[WARN] Could not read back add-on options — `maintenance` stays set and will run again on the next restart'
-    return 1
-  fi
-  payload=$(jq -nc --argjson o "$opts" '{options: ($o + {maintenance: "none"})}')
-  if curl -sf -X POST -H "Authorization: Bearer $SUPERVISOR_TOKEN" \
-       -H 'Content-Type: application/json' -d "$payload" \
-       http://supervisor/addons/self/options >/dev/null; then
-    echo '[INFO] maintenance reset to "none"'
-  else
-    echo '[WARN] Could not reset `maintenance` — set it back to "none" by hand, or it runs again on every restart'
-  fi
-}
-
-MAINTENANCE_ACTION=""
-case "$MAINTENANCE" in
-  check_updates) MAINTENANCE_ACTION=check ;;
-  update_all)    MAINTENANCE_ACTION=update ;;
-  none|"")       : ;;
-  *)             echo "[WARN] Unknown maintenance action '$MAINTENANCE' — ignoring" ;;
-esac
-
-if [ -n "$MAINTENANCE_ACTION" ]; then
-  # Consume the option first — see rule 2 above.
-  maintenance_reset
-  echo "[INFO] maintenance '$MAINTENANCE' queued — it starts once the UI is up and reports into this log; the terminal stays usable meanwhile"
+if [ -s /data/updates/applied ]; then
   (
-    # Wait for the UI to answer on the ingress port (up to 2 min), so the
-    # healthcheck is already green before a multi-minute update begins.
     for _ in $(seq 1 60); do
       curl -sf -o /dev/null --max-time 2 http://127.0.0.1:7681/ && break
       sleep 2
     done
-    /usr/local/bin/maintenance.sh "$MAINTENANCE_ACTION"
+    /usr/local/bin/maintenance.sh reapply 2>&1 | tee /data/updates/run.log
   ) &
 fi
 
@@ -573,11 +518,16 @@ if [ "$UI_MODE" = "bb" ]; then
   # BB_TRUST_INGRESS_PATH=1 makes it honour the Supervisor's X-Ingress-Path
   # header: the app is served under /api/hassio_ingress/<token>/ and follows
   # the HA panel URL. The port is only on the hassio network (no host port),
-  # like ttyd. Data: $BB_DATA_DIR (/data/bb, set in the Dockerfile). In-app
-  # updates are off: the build lives in the image and comes with a rebuild.
-  echo "[INFO] Starting bb $(cat /usr/local/share/bb.release 2>/dev/null) (data: $BB_DATA_DIR)"
-  # First start only: a project on the HA config dir, so a new thread has a
-  # workspace without any setup.
+  # like ttyd. Data: $BB_DATA_DIR (/data/bb, set in the Dockerfile).
+  #
+  # Two installs: the image's /opt/bb, and the one the Updates page puts in
+  # /data/bb-app (persistent). `maintenance.sh bb-home` picks the newer. bb's
+  # own in-app updater stays off: it would install upstream bb-app from npm,
+  # which lacks the ingress patches.
+  echo "[INFO] Starting bb (data: $BB_DATA_DIR)"
+  # First start: a project on the HA config dir. Every start: the Updates page
+  # plugin, installed once from the image (bb rebuilds it when the image's copy
+  # changes; re-installing every start would re-enable it if switched off).
   (
     # `bb status` exits 0 even with the server down; `project list` does not.
     PROJECTS=''
@@ -586,10 +536,34 @@ if [ "$UI_MODE" = "bb" ]; then
       BB_SERVER_URL=http://127.0.0.1:7681 bb project create --name 'Home Assistant' --root /homeassistant >/dev/null 2>&1 \
         && echo '[INFO] bb: created project "Home Assistant" on /homeassistant'
     fi
+    if ! BB_SERVER_URL=http://127.0.0.1:7681 bb plugin list --json 2>/dev/null \
+         | jq -e '.plugins[] | select(.id == "claudecode-updates")' >/dev/null; then
+      BB_SERVER_URL=http://127.0.0.1:7681 bb plugin install /opt/bb-plugin-updates --yes >/dev/null 2>&1 \
+        && echo '[INFO] bb: installed the Updates page' \
+        || echo '[WARN] bb: could not install the Updates page plugin'
+    fi
   ) &
   cd /homeassistant
+  # Crash guard: a /data install that exits within a minute three times in a
+  # row is marked bad, and bb-home falls back to the image's copy.
+  QUICK_EXITS=0
   while true; do
-    BB_TRUST_INGRESS_PATH=1 bb-app --no-in-app-updates --server-bind-host 0.0.0.0 --server-port 7681
+    BB_HOME=$(/usr/local/bin/maintenance.sh bb-home)
+    ln -sfn "$BB_HOME/node_modules/.bin/bb-app" /usr/local/bin/bb-app
+    ln -sfn "$BB_HOME/node_modules/.bin/bb" /usr/local/bin/bb
+    echo "[INFO] bb $(cat "$BB_HOME/release" 2>/dev/null || cat /usr/local/share/bb.release 2>/dev/null) from $BB_HOME"
+    STARTED=$(date +%s)
+    # Own process group, so an update can stop the server and daemon together.
+    BB_TRUST_INGRESS_PATH=1 setsid "$BB_HOME/node_modules/.bin/bb-app" \
+      --no-in-app-updates --server-bind-host 0.0.0.0 --server-port 7681 &
+    echo $! > /run/bb-app.pid
+    wait $! || true
+    if [ $(( $(date +%s) - STARTED )) -lt 60 ]; then QUICK_EXITS=$((QUICK_EXITS + 1)); else QUICK_EXITS=0; fi
+    if [ "$QUICK_EXITS" -ge 3 ] && [ "$BB_HOME" != /opt/bb ]; then
+      touch "$BB_HOME/bad"
+      echo "[WARN] bb from $BB_HOME keeps exiting — marked bad, falling back to the image's bb"
+      QUICK_EXITS=0
+    fi
     echo '[WARN] bb exited — restarting in 5s'
     sleep 5
   done

@@ -157,6 +157,10 @@ COPY playwright-shot-mcp /opt/playwright-shot-mcp
 RUN cd /opt/playwright-shot-mcp \
     && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --omit=dev
 
+# bb's Updates page (ui_mode: bb). bb builds it from source at install and
+# writes dist/ next to it, hence /opt (writable, see apparmor.txt).
+COPY bb-plugin-updates /opt/bb-plugin-updates
+
 # Home Assistant CLI (ha command).
 # The release tag is resolved explicitly and written to /usr/local/share/ha-cli.version
 # because the binary cannot report its own: it has no `--version` flag, and
@@ -210,8 +214,7 @@ alias c='update_mcp_token && claude'
 alias cc='update_mcp_token && claude --continue'
 alias ha-config='cd /homeassistant'
 alias ha-logs='cat /homeassistant/home-assistant.log 2>/dev/null || echo "Log not found"'
-# Same script the `maintenance` add-on option runs, for when you would rather
-# not round-trip through the config page and an add-on restart.
+# Same script bb's Updates page drives, for the terminal.
 alias cc-check-updates='/usr/local/bin/maintenance.sh check'
 alias cc-update-all='/usr/local/bin/maintenance.sh update'
 EOF
@@ -231,7 +234,7 @@ COPY inject-shim.py /usr/local/bin/inject-shim.py
 # browser and without the source tree.
 COPY verify-osc52.py /usr/local/share/verify-osc52.py
 
-# Startup script + the maintenance action behind the `maintenance` option
+# Startup script + the component check/update script behind bb's Updates page
 COPY run.sh /usr/local/bin/run.sh
 COPY maintenance.sh /usr/local/bin/maintenance.sh
 RUN chmod +x /usr/local/bin/run.sh /usr/local/bin/maintenance.sh /usr/local/bin/inject-shim.py

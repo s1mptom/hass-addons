@@ -92,17 +92,6 @@ configuration:
       ~558 MB). Altere apenas se souber que o modelo é compatível com o provedor
       ONNX local.
 
-  maintenance:
-    name: Ação de manutenção (executa uma vez e se redefine)
-    description: >-
-      Funciona como um botão. Escolha uma ação, salve e deixe o Home Assistant
-      reiniciar o add-on: a ação roda na inicialização, o relatório fica no log
-      do add-on e esta opção volta sozinha para 'none'. 'check_updates' apenas
-      informa o que está desatualizado (inclusive o que exige um Rebuild
-      completo, como Node, o CLI do Docker e o bb). 'update_all' também
-      atualiza tudo o que dá para atualizar a partir do contêiner em execução:
-      Claude Code, MemSearch e seu plugin, hass-mcp e os auxiliares Python, os
-      servidores MCP do Playwright e os CLIs gh e ha.
 
 network:
   7681/tcp: Interface web (terminal ttyd ou bb, conforme ui_mode)

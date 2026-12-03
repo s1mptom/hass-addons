@@ -1,0 +1,22 @@
+{
+  "name": "bb-plugin-claudecode-updates",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "keywords": [
+    "bb-plugin"
+  ],
+  "engines": {
+    "bb": ">=0.51",
+    "bbPluginSdk": ">=0.6.216"
+  },
+  "bb": {
+    "name": "Add-on updates",
+    "description": "Versions of every component in the Claude Code add-on, and one-click updates for them — bb included.",
+    "branding": {
+      "icon": "./icon.svg"
+    },
+    "server": "./server.ts",
+    "app": "./app.tsx"
+  }
+}

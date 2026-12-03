@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
 # Component inventory and forced upgrades for the Claude Code add-on.
 #
-#   maintenance.sh check    report installed vs. latest for every component
-#   maintenance.sh update   upgrade everything upgradable from inside the running
-#                           container, then report
+#   maintenance.sh check [--json]     installed vs. latest for every component
+#   maintenance.sh update [all|<id>]  upgrade one runtime component (or all), then
+#                                     report; ids: claude python memsearch
+#                                     playwright gh ha bb
+#   maintenance.sh reapply            at start: re-run the updates applied before
+#   maintenance.sh bb-home            print the bb install run.sh should start
 #
-# Driven by the `maintenance` add-on option (run.sh runs this at startup and then
-# resets the option back to `none`, so it behaves like a button in the add-on
-# configuration page). Also available directly in the terminal as
-# `cc-check-updates` / `cc-update-all`.
+# Driven by the Updates page in bb (the add-on's bb-plugin-updates) and, in the
+# terminal, by `cc-check-updates` / `cc-update-all`.
+#
+# Supervisor recreates the container from the image on every start, so npm/pip
+# and /usr/local/bin upgrades revert. Each component updated here is recorded in
+# $UPDATES_DIR/applied and `reapply` upgrades it again at start. bb is different:
+# it is installed into /data/bb-app (persistent) and the newer of that and the
+# image's /opt/bb is started.
 #
 # The split that matters: some components are installed by package managers that
 # work at runtime (npm, pip) and can be upgraded here without touching
@@ -26,6 +33,14 @@ set -o pipefail
 ACTION="${1:-check}"
 PERSIST_DIR=/homeassistant/.claudecode
 MS_VENV="$PERSIST_DIR/memsearch-venv"
+UPDATES_DIR=${UPDATES_DIR:-/data/updates}
+BB_APP_DIR=${BB_APP_DIR:-/data/bb-app}
+BB_IMAGE_HOME=${BB_IMAGE_HOME:-/opt/bb}
+BB_IMAGE_RELEASE=${BB_IMAGE_RELEASE:-/usr/local/share/bb.release}
+BB_PID_FILE=/run/bb-app.pid
+JSON=0
+[ "${2:-}" = "--json" ] && JSON=1
+JSON_ROWS=()
 
 NET_TIMEOUT=20
 fetch() { curl -sf --max-time "$NET_TIMEOUT" "$@" 2>/dev/null; }
@@ -38,27 +53,31 @@ REBUILD_NEEDED=0
 
 ver_or_unknown() { local v="$1"; [ -n "$v" ] && [ "$v" != "null" ] && echo "$v" || echo "?"; }
 
-# report <component> <installed> <latest> [rebuild]
-# "rebuild" marks a component that only a full add-on Rebuild can move.
+# report <id> <component> <installed> <latest> [rebuild] [note]
+# "rebuild" marks a component that only an add-on update can move.
 report() {
-  local name="$1" have latest kind status
-  have=$(ver_or_unknown "$2"); latest=$(ver_or_unknown "$3"); kind="${4:-runtime}"
+  local id="$1" name="$2" have latest kind="${5:-runtime}" note="${6:-}" status
+  have=$(ver_or_unknown "$3"); latest=$(ver_or_unknown "$4")
+  [ "$kind" = "rebuild" ] && kind=image
   if [ "$have" = "?" ]; then
-    status="not installed"
+    status="not_installed"
   elif [ "$latest" = "?" ]; then
-    status="latest unknown"
+    status="unknown"
   elif [ "$have" = "$latest" ]; then
-    status="up to date"
+    status="current"
   else
-    status="OUTDATED"
-    if [ "$kind" = "rebuild" ]; then
-      REBUILD_NEEDED=$((REBUILD_NEEDED + 1))
-      status="OUTDATED (needs add-on Rebuild)"
-    else
-      OUTDATED=$((OUTDATED + 1))
-    fi
+    status="outdated"
+    if [ "$kind" = "image" ]; then REBUILD_NEEDED=$((REBUILD_NEEDED + 1)); else OUTDATED=$((OUTDATED + 1)); fi
   fi
-  printf '[INFO]   %-26s %-12s -> %-12s %s\n' "$name" "$have" "$latest" "$status"
+  if [ "$JSON" = 1 ]; then
+    JSON_ROWS+=("$(jq -nc --arg id "$id" --arg name "$name" --arg have "$have" --arg latest "$latest" \
+      --arg kind "$kind" --arg status "$status" --arg note "$note" \
+      '{id:$id,name:$name,installed:$have,latest:$latest,kind:$kind,status:$status,note:$note}')")
+    return
+  fi
+  local label="$status"
+  [ "$status" = outdated ] && [ "$kind" = image ] && label="outdated (needs add-on update)"
+  printf '[INFO]   %-26s %-12s -> %-12s %s%s\n' "$name" "$have" "$latest" "$label" "${note:+ — $note}"
 }
 
 # ---------------------------------------------------------------------------
@@ -76,7 +95,22 @@ HA_VER_FILE=/usr/local/share/ha-cli.version
 have_ha()        { cat "$HA_VER_FILE" 2>/dev/null; }
 have_node()      { node --version 2>/dev/null | tr -d 'v'; }
 have_docker()    { docker --version 2>/dev/null | awk '{print $3}' | tr -d ','; }
-have_bb()        { sed 's/^v//' /usr/local/share/bb.release 2>/dev/null; }
+bb_image_tag()   { cat "$BB_IMAGE_RELEASE" 2>/dev/null; }
+bb_data_tag()    { [ -f "$BB_APP_DIR/current/bad" ] || cat "$BB_APP_DIR/current/release" 2>/dev/null; }
+# The install to start: /data/bb-app/current when it is newer than the image's
+# (and not marked bad by run.sh's crash guard), else the image's /opt/bb.
+bb_home() {
+  local img data
+  img=$(bb_image_tag | sed 's/^v//'); data=$(bb_data_tag | sed 's/^v//')
+  if [ -n "$data" ] && [ "$(printf '%s\n%s\n' "$img" "$data" | sort -V | tail -1)" = "$data" ] && [ "$data" != "$img" ]; then
+    readlink -f "$BB_APP_DIR/current"
+  else
+    echo "$BB_IMAGE_HOME"
+  fi
+}
+have_bb() {
+  if [ "$(bb_home)" = "$BB_IMAGE_HOME" ]; then bb_image_tag; else bb_data_tag; fi | sed 's/^v//'
+}
 
 # ---------------------------------------------------------------------------
 # Latest versions
@@ -145,14 +179,18 @@ update_ha_cli() {
   rm -rf "$tmp"
 }
 
-do_update() {
+update_claude() {
   step "Claude Code (npm)"
   npm install -g @anthropic-ai/claude-code@latest 2>&1 || warn_fail "Claude Code update"
   hash -r 2>/dev/null || true
+}
 
+update_python() {
   step "Python helpers (hass-mcp, pymodbus, pyserial, websockets)"
   pip3 install --no-cache-dir --upgrade hass-mcp pymodbus pyserial websockets 2>&1 || warn_fail "pip upgrade"
+}
 
+update_memsearch() {
   if [ -x "$MS_VENV/bin/pip" ]; then
     step "MemSearch (venv)"
     # Errors are deliberately NOT silenced here. The add-on has already lost weeks
@@ -169,55 +207,130 @@ do_update() {
   else
     echo '[INFO] MemSearch not installed (memsearch_enabled is off) — skipped'
   fi
+}
 
+update_playwright() {
   step "Playwright MCP servers (npm)"
   ( cd /opt/playwright-mcp && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install @playwright/mcp@latest 2>&1 ) || warn_fail "Playwright MCP upgrade"
   ( cd /opt/playwright-shot-mcp && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm update --omit=dev 2>&1 ) || warn_fail "playwright-shot MCP upgrade"
+}
 
-  step "GitHub CLI (gh)"
-  update_gh
-  step "Home Assistant CLI (ha)"
-  update_ha_cli
+# The fork's newest release goes to /data/bb-app/<tag>; it becomes `current` only
+# after its server binary runs, and bb is restarted last (run.sh's loop starts
+# the newer of `current` and the image's /opt/bb).
+update_bb() {
+  step "bb (s1mptom/bb fork)"
+  local release tag tgz dir prev
+  release=$(fetch https://api.github.com/repos/s1mptom/bb/releases/latest) || { warn_fail "bb release lookup"; return 1; }
+  tag=$(printf '%s' "$release" | jq -r '.tag_name // empty')
+  tgz=$(printf '%s' "$release" | jq -r '[.assets[] | select(.name | endswith(".tgz"))][0].browser_download_url // empty')
+  case "$tgz" in https://*) : ;; *) warn_fail "bb release asset lookup"; return 1 ;; esac
+  if [ "$(have_bb)" = "${tag#v}" ]; then echo "[INFO] bb already ${tag#v}"; return 0; fi
+  dir="$BB_APP_DIR/$tag"
+  rm -rf "$dir" && mkdir -p "$dir" || { warn_fail "bb install dir"; return 1; }
+  if ( cd "$dir" && npm init -y >/dev/null 2>&1 && npm install --no-fund --no-audit "$tgz" 2>&1 ) \
+     && "$dir/node_modules/.bin/bb" --version >/dev/null 2>&1; then
+    printf '%s\n' "$tag" > "$dir/release"
+    # The running bb may still be the previous install: keep it until the next update.
+    prev=$(readlink -f "$BB_APP_DIR/current" 2>/dev/null)
+    ln -sfn "$dir" "$BB_APP_DIR/current"
+    find "$BB_APP_DIR" -mindepth 1 -maxdepth 1 -type d ! -path "$dir" ! -path "${prev:-$dir}" -exec rm -rf {} + 2>/dev/null
+    echo "[INFO] bb ${tag#v} installed — restarting bb"
+    RESTART_BB=1
+  else
+    rm -rf "$dir"
+    warn_fail "bb install"
+    return 1
+  fi
+}
 
+COMPONENTS=(claude python memsearch playwright gh ha bb)
+update_one() {
+  case "$1" in
+    claude) update_claude ;; python) update_python ;; memsearch) update_memsearch ;;
+    playwright) update_playwright ;;
+    gh) step "GitHub CLI (gh)"; update_gh ;;
+    ha) step "Home Assistant CLI (ha)"; update_ha_cli ;;
+    bb) update_bb ;;
+    *) echo "[WARN] unknown component '$1'"; return 2 ;;
+  esac
+}
+
+do_update() {
+  local target="${1:-all}" ids=() id
+  if [ "$target" = all ]; then ids=("${COMPONENTS[@]}"); else ids=("$target"); fi
+  mkdir -p "$UPDATES_DIR"
+  for id in "${ids[@]}"; do
+    update_one "$id" || continue
+    [ "$id" = bb ] || grep -qx "$id" "$UPDATES_DIR/applied" 2>/dev/null || echo "$id" >> "$UPDATES_DIR/applied"
+  done
 }
 
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 case "$ACTION" in
+  bb-home) bb_home; exit 0 ;;
+  reapply)
+    [ -s "$UPDATES_DIR/applied" ] || exit 0
+    exec 9>"$UPDATES_DIR/lock"
+    flock -n 9 || exit 0
+    echo "[INFO] Re-applying component updates made before this start: $(tr '\n' ' ' < "$UPDATES_DIR/applied")"
+    while read -r id; do update_one "$id"; done < "$UPDATES_DIR/applied"
+    exit 0
+    ;;
   update)
-    echo '[INFO] === Maintenance: updating every runtime-upgradable component ==='
-    do_update
+    mkdir -p "$UPDATES_DIR"
+    exec 9>"$UPDATES_DIR/lock"
+    flock -n 9 || { echo '[WARN] Another update is already running'; exit 3; }
+    echo "[INFO] === Maintenance: updating ${2:-all} ==="
+    RESTART_BB=0
+    do_update "${2:-all}"
     echo '[INFO] === Update finished, re-checking versions ==='
     ;;
-  check) echo '[INFO] === Maintenance: component version check ===' ;;
-  *) echo "usage: $0 check|update" >&2; exit 2 ;;
+  check) [ "$JSON" = 1 ] || echo '[INFO] === Maintenance: component version check ===' ;;
+  *) echo "usage: $0 check [--json] | update [all|claude|python|memsearch|playwright|gh|ha|bb] | reapply | bb-home" >&2; exit 2 ;;
 esac
 
-echo '[INFO] Runtime components (upgradable from this container):'
-report 'Claude Code'        "$(have_claude)"     "$(latest_npm @anthropic-ai/claude-code)"
-report 'MemSearch'          "$(have_memsearch)"  "$(latest_pypi memsearch)"
-report 'hass-mcp'           "$(have_hassmcp)"    "$(latest_pypi hass-mcp)"
-report 'Playwright MCP'     "$(have_pwmcp)"      "$(latest_npm @playwright/mcp)"
-report 'GitHub CLI (gh)'    "$(have_gh)"         "$(latest_gh_release cli/cli)"
-report 'Home Assistant CLI' "$(have_ha)"         "$(latest_gh_release home-assistant/cli)"
+bb_note() {
+  local upstream fork
+  upstream=$(latest_npm bb-app); fork=$(latest_gh_release s1mptom/bb | sed 's/-ha\..*//')
+  [ -n "$upstream" ] && [ -n "$fork" ] && [ "$upstream" != "$fork" ] \
+    && [ "$(printf '%s\n%s\n' "$upstream" "$fork" | sort -V | tail -1)" = "$upstream" ] \
+    && echo "upstream $upstream — fork build not ready"
+}
 
-echo '[INFO] Image components (only an add-on Rebuild can move these):'
-report 'Node.js'            "$(have_node)"       "$(latest_node)"        rebuild
-report 'Docker CLI'         "$(have_docker)"     "$(latest_docker)"      rebuild
-# Not upgraded in place: a running bb server only picks up a new version on
-# restart, and a restart recreates the container from the image, rolling /opt
-# back. The image layer installs the latest s1mptom/bb release and is busted by
-# a version bump.
-report 'bb (fork)'          "$(have_bb)"         "$(latest_gh_release s1mptom/bb)" rebuild
+[ "$JSON" = 1 ] || echo '[INFO] Runtime components (upgradable from this container):'
+report claude     'Claude Code'        "$(have_claude)"     "$(latest_npm @anthropic-ai/claude-code)"
+report bb         'bb (fork)'          "$(have_bb)"         "$(latest_gh_release s1mptom/bb)" runtime "$(bb_note)"
+report memsearch  'MemSearch'          "$(have_memsearch)"  "$(latest_pypi memsearch)"
+report python     'hass-mcp'           "$(have_hassmcp)"    "$(latest_pypi hass-mcp)"
+report playwright 'Playwright MCP'     "$(have_pwmcp)"      "$(latest_npm @playwright/mcp)"
+report gh         'GitHub CLI (gh)'    "$(have_gh)"         "$(latest_gh_release cli/cli)"
+report ha         'Home Assistant CLI' "$(have_ha)"         "$(latest_gh_release home-assistant/cli)"
+
+[ "$JSON" = 1 ] || echo '[INFO] Image components (only an add-on update can move these):'
+report node       'Node.js'            "$(have_node)"       "$(latest_node)"        rebuild
+report docker     'Docker CLI'         "$(have_docker)"     "$(latest_docker)"      rebuild
+
+if [ "$JSON" = 1 ]; then
+  printf '%s\n' "${JSON_ROWS[@]}" | jq -s '{checkedAt: (now | floor), components: .}'
+  exit 0
+fi
 
 if [ "$OUTDATED" -gt 0 ]; then
-  echo "[INFO] $OUTDATED runtime component(s) out of date — set maintenance: update_all (or run cc-update-all)"
+  echo "[INFO] $OUTDATED runtime component(s) out of date — use the Updates page in bb, or run cc-update-all"
 fi
 if [ "$REBUILD_NEEDED" -gt 0 ]; then
-  echo "[INFO] $REBUILD_NEEDED image component(s) out of date — bump the pins in the Dockerfile and Rebuild the add-on"
+  echo "[INFO] $REBUILD_NEEDED image component(s) out of date — they move with the next add-on version"
 fi
 if [ "$OUTDATED" -eq 0 ] && [ "$REBUILD_NEEDED" -eq 0 ]; then
   echo '[INFO] Everything is current'
 fi
 echo '[INFO] === Maintenance done ==='
+
+if [ "${RESTART_BB:-0}" = 1 ] && [ -s "$BB_PID_FILE" ]; then
+  # run.sh starts bb in its own process group: stop the server and daemon together.
+  echo '[INFO] bb restarting on the new version'
+  kill -TERM -- "-$(cat "$BB_PID_FILE")" 2>/dev/null
+fi
