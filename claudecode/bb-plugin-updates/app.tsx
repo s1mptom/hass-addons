@@ -84,7 +84,7 @@ function StatusCell({ row, busy, onUpdate }: { row: Component; busy: boolean; on
   }
   const text =
     row.status === "outdated"
-      ? "Comes with the next add-on version"
+      ? "Pinned in the add-on image"
       : row.status === "current"
         ? "Up to date"
         : row.status === "unknown"
@@ -170,7 +170,7 @@ function UpdatesPanel() {
 
       <p className="text-xs text-muted-foreground">
         Updates are refused while threads run. Updating bb restarts it; the page reconnects by itself. Node.js and the
-        Docker CLI are part of the add-on image and move with add-on versions.
+        Docker CLI are pinned in the add-on image and only move when an add-on release bumps them.
       </p>
     </div>
   );

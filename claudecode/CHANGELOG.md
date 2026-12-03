@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.8.2] - 2026-12-03
+
+### Changed
+- Node.js 24.20.0 → 24.23.0 and Docker CLI 29.8.0 → 29.10.1 (both pinned in the image).
+
+### Fixed
+- The Updates page said image components "come with the next add-on version", but they are pinned and only move when a release bumps them; it now says "Pinned in the add-on image".
+- Node.js was compared against the newest LTS of any major (26.x), so a pinned 24.x always looked outdated. It is now compared within its own major, and a newer LTS major shows as a note.
+
 ## [1.8.1] - 2026-12-03
 
 ### Fixed

@@ -118,8 +118,18 @@ have_bb() {
 latest_npm()  { npm view "$1" version 2>/dev/null | tail -1; }
 latest_pypi() { fetch "https://pypi.org/pypi/$1/json" | jq -r '.info.version // empty'; }
 latest_gh_release() { fetch "https://api.github.com/repos/$1/releases/latest" | jq -r '.tag_name // empty' | sed 's/^v//'; }
-# Newest Node LTS line, matching what the Dockerfile pins by hand.
-latest_node() { fetch https://nodejs.org/dist/index.json | jq -r '[.[] | select(.lts != false)][0].version // empty' | sed 's/^v//'; }
+# Node is pinned in the Dockerfile; compare within the pinned major (a major jump
+# is a deliberate Dockerfile change), and mention a newer LTS major in the note.
+NODE_INDEX=""
+node_index() { [ -n "$NODE_INDEX" ] || NODE_INDEX=$(fetch https://nodejs.org/dist/index.json); printf '%s' "$NODE_INDEX"; }
+latest_node() {
+  node_index | jq -r --arg m "v$(have_node | cut -d. -f1)." '[.[] | select(.version | startswith($m))][0].version // empty' | sed 's/^v//'
+}
+node_note() {
+  local lts
+  lts=$(node_index | jq -r '[.[] | select(.lts != false)][0].version // empty' | sed 's/^v//')
+  [ -n "$lts" ] && [ "${lts%%.*}" != "$(have_node | cut -d. -f1)" ] && echo "Node $lts LTS is out — a major upgrade, done in the Dockerfile"
+}
 # Docker publishes static builds as a plain directory index, with no API. Take the
 # highest stable version listed for this architecture.
 arch_docker() { case "$(uname -m)" in x86_64) echo x86_64 ;; aarch64) echo aarch64 ;; *) echo x86_64 ;; esac; }
@@ -310,7 +320,7 @@ report gh         'GitHub CLI (gh)'    "$(have_gh)"         "$(latest_gh_release
 report ha         'Home Assistant CLI' "$(have_ha)"         "$(latest_gh_release home-assistant/cli)"
 
 [ "$JSON" = 1 ] || echo '[INFO] Image components (only an add-on update can move these):'
-report node       'Node.js'            "$(have_node)"       "$(latest_node)"        rebuild
+report node       'Node.js'            "$(have_node)"       "$(latest_node)"        rebuild "$(node_note)"
 report docker     'Docker CLI'         "$(have_docker)"     "$(latest_docker)"      rebuild
 
 if [ "$JSON" = 1 ]; then
