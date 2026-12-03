@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.8.3] - 2026-12-03
+
+### Changed
+- Node.js 24.23.0 → 26.14.0 (the current LTS line, "Lithium").
+
 ## [1.8.2] - 2026-12-03
 
 ### Changed

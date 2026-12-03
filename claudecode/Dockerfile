@@ -93,7 +93,7 @@ RUN DOCKER_ARCH=$(case "${BUILD_ARCH}" in amd64) echo x86_64 ;; aarch64) echo aa
 # Node 20 only produced an `npm WARN EBADENGINE` and an unsupported runtime.
 # This also puts npm under /usr/local (already ix/link-allowed in AppArmor)
 # instead of Debian's /usr/share/nodejs symlink target.
-ARG NODE_VERSION="24.23.0"
+ARG NODE_VERSION="26.14.0"
 RUN NODE_ARCH=$(case "${BUILD_ARCH}" in amd64) echo x64 ;; aarch64) echo arm64 ;; *) echo x64 ;; esac) && \
     curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --connect-timeout 20 -o /tmp/node.tar.xz \
       "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz" && \
