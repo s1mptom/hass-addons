@@ -6,7 +6,7 @@
 >
 > **Changes vs upstream:**
 > - **Claude Code:**
->   - **VS Code in the browser** — new `ui_mode: vscode` serves code-server with the native [Claude Code extension](https://open-vsx.org/extension/Anthropic/claude-code) instead of the plain terminal, sharing the same auth, MCP servers and conversation history.
+>   - **bb agent IDE in the HA panel** — `ui_mode: bb` opens [bb](https://github.com/get-bb/bb) (threads, diffs, terminals, several Claude Code agents side by side) right in the sidebar panel instead of the plain terminal. Upstream bb only works at the root of a domain, so the add-on installs a build of [s1mptom/bb](https://github.com/s1mptom/bb), a fork that adds HA ingress support; HA's address bar follows bb, so reload and copied links land in the same thread. Same auth, MCP servers and MemSearch as the terminal. The earlier VS Code mode was removed in 1.7.0.
 >   - **MemSearch** — optional persistent semantic memory across sessions, fully local (ONNX embedder + Milvus Lite). Required rebasing the image from Alpine to Debian, since its native deps ship glibc-only wheels.
 >   - **Working Playwright MCP** — fixed the AppArmor `/opt` denial, the npx exec-bit problem and the MCP binary-name clash with hass-mcp, plus hostname auto-detection for the Playwright Browser add-on.
 >   - **`playwright-shot` MCP** — a small extra MCP that captures wide UIs and downscales the PNG via CDP, so screenshots stay under the image size limit without reflowing the page.
@@ -20,7 +20,7 @@ Custom add-ons for Home Assistant.
 
 | Add-on | Description |
 |--------|-------------|
-| [Claude Code](claudecode/) | AI assistant for automations, debugging, and smart home management — as a web terminal or full VS Code in the browser |
+| [Claude Code](claudecode/) | AI assistant for automations, debugging, and smart home management — as a web terminal or the bb agent IDE in the sidebar panel |
 | [Auto-Monocle](auto-monocle/) | Auto-discover HA cameras and expose to Alexa via Monocle Gateway |
 | [Playwright Browser](playwright-browser/) | Headless Chromium with CDP endpoint for browser automation |
 

@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 - **`ui_mode: vscode`** (code-server + the Claude Code extension) and code-server itself, which was only used for this mode. `vscode` stays a valid value for this release so the add-on still starts with it; it falls back to `terminal` with a warning in the log. Pick `terminal` or `bb` on the configuration page.
 
 ### Notes
+- Store description and the repository README now describe the bb mode instead of the removed VS Code mode.
 - bb lives under `/opt/bb`, not `/usr/local`: AppArmor grants mmap only under `/opt`, and its `.node` modules fail with `failed to map segment from shared object` elsewhere. `SQLITE_TMPDIR=/tmp` is set because SQLite's default `/var/tmp` is denied by AppArmor, which made the first migration fail with `unable to open database file`. `/data/bb/**` gets exec/mmap for the CLI shim bb writes for agent threads.
 - bb's in-app updater is off; bb comes with the image (the latest s1mptom/bb release at build time). `maintenance: check_updates` reports a newer release as an image component.
 
