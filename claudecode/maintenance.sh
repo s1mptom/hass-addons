@@ -37,7 +37,7 @@ UPDATES_DIR=${UPDATES_DIR:-/data/updates}
 BB_APP_DIR=${BB_APP_DIR:-/data/bb-app}
 BB_IMAGE_HOME=${BB_IMAGE_HOME:-/opt/bb}
 BB_IMAGE_RELEASE=${BB_IMAGE_RELEASE:-/usr/local/share/bb.release}
-BB_PID_FILE=/run/bb-app.pid
+BB_PID_FILE=/tmp/bb-app.pid
 JSON=0
 [ "${2:-}" = "--json" ] && JSON=1
 JSON_ROWS=()

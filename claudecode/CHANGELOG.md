@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.8.1] - 2026-12-03
+
+### Fixed
+- bb's PID file moves from `/run` (denied by AppArmor) to `/tmp`; without it a bb update from the Updates page installed the new version but could not restart bb onto it.
+
 ## [1.8.0] - 2026-12-03
 
 ### Added

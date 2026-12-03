@@ -556,7 +556,7 @@ if [ "$UI_MODE" = "bb" ]; then
     # Own process group, so an update can stop the server and daemon together.
     BB_TRUST_INGRESS_PATH=1 setsid "$BB_HOME/node_modules/.bin/bb-app" \
       --no-in-app-updates --server-bind-host 0.0.0.0 --server-port 7681 &
-    echo $! > /run/bb-app.pid
+    echo $! > /tmp/bb-app.pid
     wait $! || true
     if [ $(( $(date +%s) - STARTED )) -lt 60 ]; then QUICK_EXITS=$((QUICK_EXITS + 1)); else QUICK_EXITS=0; fi
     if [ "$QUICK_EXITS" -ge 3 ] && [ "$BB_HOME" != /opt/bb ]; then
