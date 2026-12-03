@@ -36,6 +36,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ripgrep \
     p7zip-full \
     xz-utils \
+    libatomic1 \
     socat \
     mbpoll \
     python3 \
